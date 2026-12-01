@@ -209,7 +209,13 @@ ac_rpc() {
     '{id:$id,method:$method,params:$params}' >&"$ac_write"
   while IFS= read -r -t 60 line <&"$ac_read"; do
     if [[ $(jq -r '.id // empty' <<< "$line") == 1 ]]; then
-      jq -e 'if .error then error(.error.message) else .result end' <<< "$line"
+      # Report request errors to the caller, which decides whether to go on.
+      if jq -e 'has("error")' <<< "$line" >/dev/null; then
+        printf 'agent_cleanup: %s failed: %s\n' "$method" \
+          "$(jq -r '.error.message // .error' <<< "$line")" >&2
+        return 1
+      fi
+      jq -e '.result' <<< "$line"
       return
     fi
   done
@@ -225,7 +231,7 @@ ac_codex_list() {
         {archived:$archived,cursor:$cursor,limit:100,modelProviders:[],
          sourceKinds:["cli","vscode","exec","appServer","subAgent","subAgentReview","subAgentCompact","subAgentThreadSpawn","subAgentOther","unknown"]}
         + if $ancestor == "" then {} else {ancestorThreadId:$ancestor} end')
-      response=$(ac_rpc thread/list "$params")
+      response=$(ac_rpc thread/list "$params") || return 1
       jq -c '.data[]' <<< "$response"
       cursor=$(jq -c '.nextCursor' <<< "$response")
       [[ $cursor != null ]] || break
@@ -252,8 +258,14 @@ ac_codex_cleanup() {
   while IFS= read -r sid; do
     [[ ! ${removed[$sid]+yes} ]] || continue
     # Read current root/descendant metadata just before deleting the tree.
-    ac_rpc thread/read "$(jq -cn --arg id "$sid" '{threadId:$id,includeTurns:false}')" | jq -c .thread > "$ac_tmp/tree"
-    ac_codex_list "$sid" >> "$ac_tmp/tree"
+    # A failing thread is skipped, so one bad session cannot block the rest.
+    if ! ac_rpc thread/read "$(jq -cn --arg id "$sid" '{threadId:$id,includeTurns:false}')" > "$ac_tmp/read" ||
+      ! ac_codex_list "$sid" > "$ac_tmp/children"; then
+      printf 'Codex session skipped: %s\n' "$sid" >&2
+      continue
+    fi
+    jq -c .thread "$ac_tmp/read" > "$ac_tmp/tree"
+    cat "$ac_tmp/children" >> "$ac_tmp/tree"
     ac_processes
     safe=1
     while IFS= read -r thread; do
@@ -268,7 +280,11 @@ ac_codex_cleanup() {
       fi
     done < "$ac_tmp/tree"
     (( safe )) || continue
-    ac_rpc thread/delete "$(jq -cn --arg id "$sid" '{threadId:$id}')" >/dev/null
+    # Codex refuses some deletes, e.g. "forked history still references it".
+    if ! ac_rpc thread/delete "$(jq -cn --arg id "$sid" '{threadId:$id}')" >/dev/null; then
+      printf 'Codex session skipped: %s\n' "$sid" >&2
+      continue
+    fi
     while IFS= read -r child; do removed["$child"]=1; done < <(jq -r .id "$ac_tmp/tree")
     printf 'Codex session tree removed: %s\n' "$sid"
   done < <(jq -r --argjson cutoff "$ac_cutoff" 'select(.updatedAt < $cutoff) | .id' "$ac_tmp/codex")
