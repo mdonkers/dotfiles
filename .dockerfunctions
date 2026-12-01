@@ -23,7 +23,9 @@ dcleanup(){
   docker volume rm "${dangling_volumes[@]}" 2>/dev/null
 
   docker network prune -f 2>/dev/null
-  docker image prune -a -f --filter "until=1440h" 2>/dev/null
+  # With the containerd image store, "until" counts from when the image was last
+  # pulled or tagged here, not from when it was built upstream.
+  docker image prune -a -f --filter "until=720h" 2>/dev/null
   docker system prune -f 2>/dev/null
   docker builder prune -f 2>/dev/null
 }

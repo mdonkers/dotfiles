@@ -12,7 +12,9 @@ right.
 
 Never write your own watcher, polling loop, or `sleep` loop. Wait with
 `scripts/pr-wait` from this skill's directory (use its absolute path). Run one
-watcher per PR. Every watcher on a GitHub account shares one rate limit.
+watcher per PR. When you file several PRs, such as a stack, start each PR's
+watcher as soon as that PR opens. Every watcher on a GitHub account shares one
+rate limit.
 
 ```bash
 pr-wait <pr> [--repo owner/name] [--until ready|green|any-change]

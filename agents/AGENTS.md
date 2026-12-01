@@ -5,6 +5,7 @@
 - Carry requested local edits, read-only investigation, and relevant checks through to completion. Make routine implementation choices from context; ask when missing information would change the outcome.
 - When asked to propose changes or stop for review, stop before editing.
 - After a change, update or remove the comments it made stale, including ones added earlier in the same task or PR.
+- Write ad-hoc output (exports, query results, scratch scripts) to a task folder under `~/Downloads/`, or to `/tmp` for throwaway files, never directly into `~`.
 
 ## Git
 
@@ -49,6 +50,11 @@ When a spec or parent issue splits work into tickets or lists separate PRs, open
 - DDL on a ClickHouse container spun up locally (Docker) needs no approval.
 - On DEV or PROD ClickHouse reached through port-forwarding, before any DDL (`CREATE`, `DROP`, `ALTER`, including on temporary and `Memory` tables), present the exact full statement and get approval. This holds during `full-stop` too.
 - To verify behavior with a table, prefer a temporary or `Memory` table.
+
+## Linear tickets
+
+- Create every ticket with `assignee: "me"`, unless I name another assignee or it is a wayfinder child ticket, which stays unassigned until claimed.
+- When you start work on a ticket, before the first edit or worktree, set its state to `In Progress` (the team's started state) and assign it to me.
 
 ## Agent skills (dash0 repo only)
 
