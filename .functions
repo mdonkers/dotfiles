@@ -501,8 +501,107 @@ fix_trackpad() {
 }
 
 # Remove agent sessions inactive for a month and obsolete native versions.
-agent_cleanup() {
+cleanup_agents() {
   local dotfiles_dir
   dotfiles_dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")") || return
   bash "${dotfiles_dir}/bin/agent-cleanup" "$@"
+}
+
+# Run a command, or only print it in dry-run mode ($dry_run from the caller).
+_cleanup_dev_run() {
+  if (( dry_run )); then
+    printf 'Would run: %s\n' "$*"
+  else
+    "$@"
+  fi
+}
+
+# Set $cmd (from the caller) to run a tool from PATH, or else its newest mise install.
+_cleanup_dev_tool() {
+  local version
+  if command -v "$1" >/dev/null; then
+    cmd=("$1")
+    return
+  fi
+  version=$(mise latest --installed "$1" 2>/dev/null) && [[ -n ${version} ]] || return 1
+  cmd=(mise exec "$1@${version}" -- "$1")
+}
+
+# Remove package-manager caches and tool versions that no project uses any more:
+# mise, Rust toolchains, npm, pnpm, uv and bun. Go and Docker have their own cleanup.
+cleanup_dev() {
+  local dry_run=0 dir toolchain version before after
+  local -a cmd=() dirs=() prunable=() keep=()
+  case ${1:-} in
+    -n|--dry-run) dry_run=1 ;;
+    '') ;;
+    *) echo "Usage: cleanup_dev [-n|--dry-run]" >&2; return 2 ;;
+  esac
+  dirs=(
+    "${XDG_DATA_HOME:-$HOME/.local/share}/mise" "${XDG_CACHE_HOME:-$HOME/.cache}/mise"
+    "${RUSTUP_HOME:-$HOME/.rustup}/toolchains" "$HOME/.npm/_cacache"
+    "${XDG_DATA_HOME:-$HOME/.local/share}/pnpm/store" "${XDG_CACHE_HOME:-$HOME/.cache}/pnpm"
+    "${XDG_CACHE_HOME:-$HOME/.cache}/uv" "${BUN_INSTALL_CACHE_DIR:-$HOME/.bun/install/cache}"
+  )
+  before=$(du -scb "${dirs[@]}" 2>/dev/null | tail -1 | cut -f1)
+
+  if command -v mise >/dev/null; then
+    echo "== mise"
+    # mise links its Rust versions to rustup, so pruning them leaves the toolchains behind.
+    mapfile -t prunable < <(mise prune --dry-run --tools rust 2>&1 | grep -oP 'rust@\K[0-9.]+(?= is prunable)')
+    if (( dry_run )); then
+      mise prune --dry-run
+      mise cache prune --dry-run
+    else
+      mise prune --yes
+      mise cache prune
+    fi
+  fi
+
+  if command -v rustup >/dev/null; then
+    echo "== Rust toolchains"
+    # Keep channels (stable, nightly) and the versions mise still has installed.
+    for dir in "${XDG_DATA_HOME:-$HOME/.local/share}"/mise/installs/rust/*; do
+      version=${dir##*/}
+      [[ ${version} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && ! " ${prunable[*]} " =~ \ ${version}\  ]] && keep+=("${version}")
+    done
+    while read -r toolchain _; do
+      version=${toolchain%%-*}
+      [[ ${version} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+      [[ " ${keep[*]} " =~ \ ${version}\  ]] && continue
+      _cleanup_dev_run rustup toolchain uninstall "${toolchain}"
+    done < <(rustup toolchain list | grep -v '(.*default.*)')
+  fi
+
+  if _cleanup_dev_tool npm; then
+    echo "== npm"
+    _cleanup_dev_run "${cmd[@]}" cache clean --force
+  fi
+
+  if _cleanup_dev_tool pnpm; then
+    echo "== pnpm"
+    _cleanup_dev_run "${cmd[@]}" store prune
+  fi
+  # Metadata caches of older pnpm versions (v11, ...) stop being updated.
+  for dir in "${XDG_CACHE_HOME:-$HOME/.cache}"/pnpm/v[0-9]*/; do
+    [[ -z $(find "${dir}" -type f -newermt '-30 days' -print -quit) ]] || continue
+    _cleanup_dev_run rm -rf -- "${dir}"
+  done
+
+  if _cleanup_dev_tool uv; then
+    echo "== uv"
+    _cleanup_dev_run "${cmd[@]}" cache clean
+  fi
+
+  # `bun pm cache rm` only works inside a project, so remove the cache directly.
+  dir=${BUN_INSTALL_CACHE_DIR:-$HOME/.bun/install/cache}
+  if [[ -d ${dir} ]]; then
+    echo "== bun"
+    _cleanup_dev_run rm -rf -- "${dir}"
+  fi
+
+  if (( ! dry_run )); then
+    after=$(du -scb "${dirs[@]}" 2>/dev/null | tail -1 | cut -f1)
+    echo "Freed $(numfmt --to=iec $(( before - after )))"
+  fi
 }
