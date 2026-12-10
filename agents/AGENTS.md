@@ -71,3 +71,7 @@ Triage roles map onto BPE's existing workflow states; no custom labels. See `~/.
 ### Domain docs
 
 Multi-context and read-only: existing glossaries and ADR folders are listed; propose new terms and ADRs instead of writing them. See `~/.claude/mattpocock-skills/dash0/domain.md`.
+
+### Runtime validation
+
+When a change's behaviour crosses a process boundary that no test runs for real, such as a route with its wiring, a call between services, or SQL on real tables, verify it once on `l0cal-next` with the `run-local-stack` skill after the focused tests pass. Run only the changed service, on base's shared stack. Owning a service group or changing base needs my go-ahead, also during `full-stop`. In the PR description, name the check and its observed result, or say why the tests are enough.

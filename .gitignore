@@ -26,3 +26,6 @@ Session.vim
 .irssi/startup
 .nginx/conf.d/*
 .fonts/**/.uuid
+
+# Claude Code syncs claude.ai account skills here
+agents/skills/synced/
